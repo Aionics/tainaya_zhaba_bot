@@ -479,6 +479,8 @@ def main_menu(user_id: int) -> InlineKeyboardMarkup:
         if p:
             rows.append([("🎁 Кому я дарю?", "my_receiver")])
             rows.append([("❓ Спросить подопечного анонимно", "ask")])
+            if get_santa_id(user_id):
+                rows.append([("✉️ Написать своему Санте", "write_santa")])
             rows.append([("📝 Моя анкета", "my_profile")])
     elif p:
         rows.append([("📝 Моя анкета", "my_profile")])
@@ -547,7 +549,7 @@ class Edit(StatesGroup):
 
 class Ask(StatesGroup):
     question = State()  # Санта пишет вопрос подопечному
-    answer = State()    # подопечный пишет ответ Санте
+    answer = State()    # подопечный пишет Санте (ответ на вопрос или сам)
 
 
 class AdminForm(StatesGroup):
@@ -666,6 +668,11 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
 @router.message(Command("myid"))
 async def cmd_myid(message: Message) -> None:
     await message.answer(f"Твой Telegram ID: <code>{message.from_user.id}</code>")
+
+
+@router.message(Command("write"))
+async def cmd_write(message: Message, state: FSMContext) -> None:
+    await start_write_santa(message, state, message.from_user.id)
 
 
 # Стоит до анкеты и вопросов, чтобы кнопка срабатывала из любого состояния
@@ -1254,12 +1261,39 @@ async def cb_reply_santa(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
 
 
+WRITE_SANTA_PROMPT = (
+    "✉️ <b>Сообщение своему Санте</b>\n"
+    "<i>Напиши, что хочешь передать, — я перешлю. Ты не узнаешь, кто твой Санта, "
+    "а он увидит, что пишет его подопечный. Можно приложить фото.</i>"
+)
+
+
+async def start_write_santa(message: Message, state: FSMContext, user_id: int) -> None:
+    await state.clear()
+    if not get_santa_id(user_id):
+        await message.answer(
+            "Жеребьёвки ещё не было — писать пока некому 🐸",
+            reply_markup=main_menu(user_id),
+        )
+        return
+    await state.set_state(Ask.answer)
+    await state.update_data(mode="write")
+    await message.answer(WRITE_SANTA_PROMPT, reply_markup=CANCEL_KB)
+
+
+@router.callback_query(F.data == "write_santa")
+async def cb_write_santa(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer()
+    await start_write_santa(call.message, state, call.from_user.id)
+
+
 @router.message(Ask.answer, F.text | F.photo)
 async def ask_answer(message: Message, state: FSMContext, bot: Bot) -> None:
     got = await read_anon(message)
     if not got:
         return
     text, photos = got
+    mode = (await state.get_data()).get("mode")
     await state.clear()
     santa_id = get_santa_id(message.from_user.id)
     if not santa_id:
@@ -1267,11 +1301,16 @@ async def ask_answer(message: Message, state: FSMContext, bot: Bot) -> None:
         return
     ok = await send_with_photos(
         bot, santa_id,
-        anon_text("📩 <b>Подопечный ответил:</b>", text, photos), photos,
-        reply_markup=kb([("❓ Спросить ещё", "ask")]),
+        anon_text(
+            "📩 <b>Тебе пишет подопечный:</b>" if mode == "write" else "📩 <b>Подопечный ответил:</b>",
+            text, photos,
+        ),
+        photos,
+        reply_markup=kb([("✉️ Ответить подопечному" if mode == "write" else "❓ Спросить ещё", "ask")]),
     )
     await message.answer(
-        "✅ Ответ передан Санте 🎅" if ok else "😿 Не получилось отправить ответ.",
+        ("✅ Сообщение передано Санте" if mode == "write" else "✅ Ответ передан Санте 🎅")
+        if ok else "😿 Не получилось отправить.",
         reply_markup=main_menu(message.from_user.id),
     )
 
@@ -1626,6 +1665,7 @@ async def main() -> None:
     await bot.set_my_commands(
         [
             BotCommand(command="my", description="🎁 Кому я дарю"),
+            BotCommand(command="write", description="✉️ Написать своему Санте"),
             BotCommand(command="start", description="📋 Главное меню"),
         ],
         scope=BotCommandScopeAllPrivateChats(),
