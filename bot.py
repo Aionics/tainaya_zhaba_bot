@@ -1299,10 +1299,13 @@ async def ask_answer(message: Message, state: FSMContext, bot: Bot) -> None:
     if not santa_id:
         await message.answer("Жеребьёвка была сброшена — ответ не отправлен 🐸")
         return
+    me = get_participant(message.from_user.id)
     ok = await send_with_photos(
         bot, santa_id,
         anon_text(
-            "📩 <b>Тебе пишет подопечный:</b>" if mode == "write" else "📩 <b>Подопечный ответил:</b>",
+            # Санта и так знает, кому дарит, — подписываем имя подопечного
+            (f"📩 <b>Тебе пишет подопечный — {name_with_tag(me)}:</b>" if mode == "write"
+             else f"📩 <b>Ответ от подопечного — {name_with_tag(me)}:</b>"),
             text, photos,
         ),
         photos,
